@@ -1,52 +1,54 @@
-import { getEAR } from '../utils/EyeAspectRatioUtils';
-import { estimateHeadPose } from '../utils/HeadPoseEstimator';
+import type { Face } from 'react-native-vision-camera-face-detector';
 
 export type LivenessAction = 'BLINK' | 'SMILE' | 'TURN_LEFT' | 'TURN_RIGHT';
 
-export interface FaceLandmarks {
-  leftEye: { x: number; y: number }[];
-  rightEye: { x: number; y: number }[];
-  mouth: { x: number; y: number }[];
-  nose: { x: number; y: number };
-  leftCheek: { x: number; y: number };
-  rightCheek: { x: number; y: number };
-}
-
 class LivenessDetectionService {
-  private readonly EAR_THRESHOLD = 0.2;
-  private readonly MAR_THRESHOLD = 0.5;
-  private readonly POSE_THRESHOLD = 15;
+  private readonly BLINK_THRESHOLD = 0.2; // Eye open probability < 0.2 is a blink
+  private readonly SMILE_THRESHOLD = 0.7; // Smiling probability > 0.7 is a smile
+  private readonly YAW_THRESHOLD = 20; // Head turn in degrees
 
-  verifyAction(action: LivenessAction, landmarks: FaceLandmarks): boolean {
+  /**
+   * Verifies if the current face fulfills the requested liveness action
+   * using MLKit Face Detection probabilities.
+   */
+  verifyAction(action: LivenessAction, face: Face): boolean {
     switch (action) {
-      case 'BLINK': return this.detectBlink(landmarks);
-      case 'SMILE': return this.detectSmile(landmarks);
-      case 'TURN_LEFT': return this.detectHeadTurn(landmarks, 'LEFT');
-      case 'TURN_RIGHT': return this.detectHeadTurn(landmarks, 'RIGHT');
-      default: return false;
+      case 'BLINK':
+        return this.detectBlink(face);
+      case 'SMILE':
+        return this.detectSmile(face);
+      case 'TURN_LEFT':
+        return this.detectHeadTurn(face, 'LEFT');
+      case 'TURN_RIGHT':
+        return this.detectHeadTurn(face, 'RIGHT');
+      default:
+        return false;
     }
   }
 
-  private detectBlink(landmarks: FaceLandmarks): boolean {
-    if (!landmarks.leftEye || !landmarks.rightEye) return false;
-    const avgEAR = (getEAR(landmarks.leftEye) + getEAR(landmarks.rightEye)) / 2.0;
-    return avgEAR < this.EAR_THRESHOLD;
+  private detectBlink(face: Face): boolean {
+    // If either eye has a high probability of being closed, consider it a blink
+    const leftClosed = face.leftEyeOpenProbability !== undefined && face.leftEyeOpenProbability < this.BLINK_THRESHOLD;
+    const rightClosed = face.rightEyeOpenProbability !== undefined && face.rightEyeOpenProbability < this.BLINK_THRESHOLD;
+    
+    return leftClosed || rightClosed;
   }
 
-  private detectSmile(landmarks: FaceLandmarks): boolean {
-    if (!landmarks.mouth || landmarks.mouth.length < 6) return false;
-    const pLeft = landmarks.mouth[0];
-    const pRight = landmarks.mouth[2];
-    const pTop = landmarks.mouth[1];
-    const pBottom = landmarks.mouth[3];
-    const height = Math.hypot(pTop.x - pBottom.x, pTop.y - pBottom.y);
-    const width = Math.hypot(pLeft.x - pRight.x, pLeft.y - pRight.y);
-    return (height / width) > this.MAR_THRESHOLD;
+  private detectSmile(face: Face): boolean {
+    return face.smilingProbability !== undefined && face.smilingProbability > this.SMILE_THRESHOLD;
   }
 
-  private detectHeadTurn(landmarks: FaceLandmarks, direction: 'LEFT' | 'RIGHT'): boolean {
-    const yaw = estimateHeadPose(landmarks);
-    return direction === 'LEFT' ? yaw > this.POSE_THRESHOLD : yaw < -this.POSE_THRESHOLD;
+  private detectHeadTurn(face: Face, direction: 'LEFT' | 'RIGHT'): boolean {
+    // MLKit's yawAngle: 
+    // Positive -> looking to the right (from user's perspective, they turn their head RIGHT)
+    // Negative -> looking to the left
+    if (face.yawAngle === undefined) return false;
+
+    if (direction === 'LEFT') {
+      return face.yawAngle < -this.YAW_THRESHOLD;
+    } else {
+      return face.yawAngle > this.YAW_THRESHOLD;
+    }
   }
 }
 
